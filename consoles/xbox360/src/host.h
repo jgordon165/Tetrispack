@@ -57,7 +57,10 @@ public:
     // separator. False on a Lua error (error() says what).
     bool boot(const std::string& data, const std::string& scripts);
     bool frame(double dt);                       // update, then draw
-    bool key(const std::string& name);           // "pad a", "pad start", ... (ui/input.lua)
+    // "pad a", "pad start", ... ("pad2 ..." for the second controller;
+    // ui/input.lua); repeat for a held direction's repeats, and the release.
+    bool key(const std::string& name, bool repeat = false);
+    bool keyReleased(const std::string& name);
     const std::string& error() const { return error_; }
     bool quitRequested() const { return quit_; }
     Canvas& canvas() { return canvas_; }

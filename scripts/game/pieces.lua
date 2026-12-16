@@ -19,6 +19,8 @@ local defs = {
 }
 
 pieces.type, pieces.spawn_x, pieces.rotations = {}, {}, {}
+-- Two-player Battle's garbage rows: colour 8 (game/skin.lua), never a piece.
+pieces.type.garbage = 8
 for name, d in pairs(defs) do
   pieces.type[name] = d.type
   pieces.spawn_x[name] = d.x

@@ -25,6 +25,10 @@ Controls: D-pad or left stick moves (left and right repeat while held),
 A rotates, B drops, Back pauses, the shoulders slide to the wall, Start
 opens the menu.
 
+Two players: Menu > Players 2, then pick Versus Mode (Score Race or Battle)
+and Time Limit. The first controller plays the left side, the second the
+right.
+
 Leaving: Menu > Exit to Dashboard goes to the console's default dashboard
 (Aurora or FreeStyle, if DashLaunch makes it the default). To go somewhere
 else, edit tetrispack.ini next to tetrispack.xex, for example

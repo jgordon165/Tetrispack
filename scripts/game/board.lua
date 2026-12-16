@@ -26,6 +26,7 @@ function Board.new(opts)
   b.over = false
   b.fall = 0
   b.clearing = nil   -- rows waiting to be removed (the blink plays meanwhile)
+  b.garbage = 0      -- two-player Battle: rows the opponent sent, raised at the next spawn
   b.grid = {}
   for y = 0, b.h - 1 do b.grid[y] = {} end
   b:fill_rows(opts.rows or 0)
@@ -71,12 +72,38 @@ function Board:fits(p)
   return true
 end
 
+-- Two-player Battle: `n` rows of garbage rise from the bottom, each full but
+-- for one hole (the same column for one batch, as most versus games do).
+-- Blocks pushed past the top end the game.
+function Board:raise(n)
+  n = math.min(n, self.h)
+  if n <= 0 then return end
+  for y = 0, n - 1 do
+    if next(self.grid[y]) then self.over = true end
+  end
+  for y = 0, self.h - 1 - n do self.grid[y] = self.grid[y + n] end
+  local hole = self.rng(self.w) - 1
+  for y = self.h - n, self.h - 1 do
+    local row = {}
+    for x = 0, self.w - 1 do
+      if x ~= hole then row[x] = "garbage" end
+    end
+    self.grid[y] = row
+  end
+end
+
 function Board:spawn()
+  -- Garbage waits for the falling piece to land, then rises before the next.
+  if self.garbage > 0 then
+    local n = self.garbage
+    self.garbage = 0
+    self:raise(n)
+  end
   local name = self.next
   self.next = self:random_piece()
   self.piece = { name = name, rot = 1, x = pieces.spawn_x[name], y = 0 }
   self.fall = 0
-  if not self:fits(self.piece) then self.over = true end
+  if self.over or not self:fits(self.piece) then self.over = true end
 end
 
 local function moved(p, dx, dy, drot)

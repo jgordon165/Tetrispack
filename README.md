@@ -67,14 +67,31 @@ credits.
 and opens the menu: a popup in the game's own style (black, in the
 playfield's gray frame) with one scrollable list. Game: New Game, Pause /
 Resume, High Scores, Exit. Skill: Starting Level, Starting Rows. Options:
-Piece Preview, Music, Music Style, Sound Effects (7 to start with), Music
-Volume (1 to start with; Players is grayed out until the port has
-two-player). Enhanced, new features beyond the original's, all off until
+Piece Preview, Players (1 or 2, with Versus Mode and Time Limit), Music,
+Music Style, Sound Effects (7 to start with), Music Volume (1 to start
+with). Enhanced, new features beyond the original's, all off until
 chosen: Background Gradient (the background is lit at the top, clear in
 the middle and dark at the bottom, under the panel and playfield). Help: How to Play, Controls, About. Up / Down (or the mouse wheel) choose,
 Left / Right change a setting, Enter (or A) picks, Esc (or B) goes back.
 Messages (Exit?, Game Over) use the same popup. The options are saved as
 you change them and come back next time.
+
+**Two players.** Options > Players 2 splits the screen: a well each side,
+the clock and both players' scores between them. Both are dealt the same
+pieces. Pick a Versus Mode and a Time Limit (3, 5 or 10 minutes), then F2:
+
+- **Score Race**: the higher score when time runs out wins.
+- **Battle**: the same, and clearing 2, 3 or 4 rows at once sends 1, 2 or 4
+  rows of garbage (gray, one hole) to the other side, rising under their
+  stack when their piece lands. Rows you send cancel garbage waiting on
+  your own side first; the panel shows what's incoming.
+
+In both, a player whose blocks reach the top loses at once, and the other
+wins. Player 1 plays with W A S D (Q / E slide to the wall) or the first
+controller, player 2 with the arrows or numeric keypad (End / Page Down
+slide) or the second controller. Held Left / Right repeat for both players
+at once. F3 or Back pauses both; two-player games don't go in the high
+score table. The rules are `scripts/game/versus.lua`.
 
 **High scores.** As in the original, the top ten each keep a name and a
 "cool quote". A game that makes the table asks for them, in the original's

@@ -24,4 +24,22 @@ function layout.well()
   return g.x, g.y, g.cols * g.cw, g.rows * g.ch
 end
 
+-- Two-player split screen (the port's own): a well each side, cells a
+-- little narrower (18 x 19) so both fit, and between them the clock and each
+-- player's panel, Player 1's on the left like their well.
+layout.versus = {
+  grids = {
+    { x = 22, y = 29, cols = 10, rows = 20, cw = 18, ch = 19, margin = { 5, 5, 4, 4 } },
+    { x = 438, y = 29, cols = 10, rows = 20, cw = 18, ch = 19, margin = { 5, 5, 4, 4 } },
+  },
+  clock = { x = 232, y = 29, w = 176, h = 50 },
+  panels = {
+    { x = 232, y = 92, w = 84, h = 280 },
+    { x = 324, y = 92, w = 84, h = 280 },
+  },
+  next = { cw = 12, ch = 10, w = 60, h = 44 },   -- the preview, in each panel
+}
+
+function layout.well_of(g) return g.x, g.y, g.cols * g.cw, g.rows * g.ch end
+
 return layout

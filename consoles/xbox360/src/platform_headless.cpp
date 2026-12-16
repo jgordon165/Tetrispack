@@ -150,8 +150,12 @@ int main(int argc, char** argv) {
     for (; f <= frames && !game.quitRequested(); ++f) {
         std::pair<std::multimap<long, std::string>::iterator, std::multimap<long, std::string>::iterator> r =
             presses.equal_range(f);
+        // Each press is let go at once (a tap).
         for (std::multimap<long, std::string>::iterator it = r.first; it != r.second; ++it)
-            if (!game.key(it->second)) { std::fprintf(stderr, "lua: %s\n", game.error().c_str()); return 1; }
+            if (!game.key(it->second) || !game.keyReleased(it->second)) {
+                std::fprintf(stderr, "lua: %s\n", game.error().c_str());
+                return 1;
+            }
         platform.advance();
         if (!game.frame(1.0 / 60.0)) {
             std::fprintf(stderr, "lua: %s\n", game.error().c_str());

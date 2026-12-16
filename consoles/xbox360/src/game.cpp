@@ -339,10 +339,15 @@ bool Game::frame(double dt) {
     return call("draw", 0);
 }
 
-bool Game::key(const std::string& name) {
+bool Game::key(const std::string& name, bool repeat) {
     lua_pushstring(L_, name.c_str());
-    lua_pushboolean(L_, 0);
+    lua_pushboolean(L_, repeat ? 1 : 0);
     return call("keypressed", 2);
+}
+
+bool Game::keyReleased(const std::string& name) {
+    lua_pushstring(L_, name.c_str());
+    return call("keyreleased", 1);
 }
 
 }  // namespace x360

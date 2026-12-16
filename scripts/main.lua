@@ -3,6 +3,7 @@
 -- playfield in its gray frame, full rows blinking before they go.
 -- The host calls game.update(dt), game.draw() and game.keypressed(key, repeat).
 local Board = require("game.board")
+local Versus = require("game.versus")
 local pieces = require("game.pieces")
 local skin = require("game.skin")
 local layout = require("game.layout")
@@ -38,9 +39,26 @@ local highscores = {}       -- the top ten (game/scores.lua)
 local playerName, playerQuote = "", ""   -- the last ones entered in the Hall of Fame
 local heardPlaced = 0       -- board.placed when we last played "place"
 local resumeAfterMenu = false
+-- Options > Players 2: a split-screen match (game/versus.lua).
+local players = 1
+local versusMode = "Score Race"   -- or "Battle"
+local versusMinutes = 3
+local versus = nil                -- the match, while Players is 2
+local held = {}                   -- two players: [player][action] = held left / right, for repeats
+-- Left / Right repeat while held in a two-player game (both players at once,
+-- which the keyboard's own repeat can't do).
+local REPEAT_DELAY, REPEAT_RATE = 0.17, 0.05
 
 local function newBoard()
-  board = Board.new({ level = startLevel, rows = startRows })
+  if players == 2 then
+    versus = Versus.new({ mode = versusMode, minutes = versusMinutes, level = startLevel, rows = startRows })
+    for _, p in ipairs(versus.players) do p.blink, p.heard = nil, 0 end
+    board = versus.players[1].board
+  else
+    versus = nil
+    board = Board.new({ level = startLevel, rows = startRows })
+  end
+  held = { {}, {} }
   blink = nil
   heardPlaced = 0
 end
@@ -82,6 +100,7 @@ local function saveSettings()
     start_level = startLevel, start_rows = startRows, preview = preview, sfx_volume = sfxVolume,
     music = jukebox.choice, music_style = jukebox.style, music_volume = jukebox.volume,
     bg_gradient = skin.gradient,
+    players = players, versus_mode = versusMode, versus_minutes = versusMinutes,
     player_name = playerName, player_quote = playerQuote,
   })
 end
@@ -97,6 +116,9 @@ local function loadSettings()
   startRows = oneOf(t.start_rows, { 0, 1, 3, 5, 7, 9 }) or startRows
   if type(t.preview) == "boolean" then preview = t.preview end
   if type(t.bg_gradient) == "boolean" then skin.gradient = t.bg_gradient end
+  players = oneOf(t.players, { 1, 2 }) or players
+  versusMode = oneOf(t.versus_mode, Versus.modes) or versusMode
+  versusMinutes = oneOf(t.versus_minutes, Versus.minutes) or versusMinutes
   sfxVolume = oneOf(t.sfx_volume, tenth) or sfxVolume
   jukebox.choice = oneOf(t.music, jukebox.choices) or jukebox.choice
   jukebox.style = oneOf(t.music_style, jukebox.styleNames) or jukebox.style
@@ -217,8 +239,18 @@ local function settingsPanel()
     { label = "Piece Preview", values = { "Off", "On" },
       get = function() return preview and "On" or "Off" end,
       set = function(v) preview = (v == "On"); saveSettings() end },
-    { label = "Players", values = { 1 }, get = function() return 1 end, set = function() end,
-      enabled = false },
+    { label = "Players", values = { 1, 2 }, get = function() return players end,
+      set = function(v)
+        -- A different number of players: a new game, waiting for F2.
+        if v ~= players then players = v; newBoard(); state = "idle" end
+        saveSettings()
+      end },
+    { label = "Versus Mode", values = Versus.modes, enabled = function() return players == 2 end,
+      get = function() return versusMode end,
+      set = function(v) versusMode = v; settingsChanged(); saveSettings() end },
+    { label = "Time Limit", values = { "3 min", "5 min", "10 min" }, enabled = function() return players == 2 end,
+      get = function() return versusMinutes .. " min" end,
+      set = function(v) versusMinutes = tonumber(v:match("%d+")); settingsChanged(); saveSettings() end },
     { label = "Music", values = jukebox.choices,
       get = function() return jukebox.choice end,
       set = function(v) jukebox.choice = v; saveSettings() end },
@@ -265,6 +297,21 @@ local function settingsPanel()
           "Start\tMenu",
         })
       end },
+    { label = "Two Players", action = function()
+        message("Two Players", {
+          "Options > Players 2: split screen.",
+          "Highest score when time's up wins;",
+          "reach the top and you lose at once.",
+          "Battle: clear 2 / 3 / 4 rows to send",
+          "1 / 2 / 4 garbage rows across.",
+          "",
+          "Player 1\tW A S D, Q / E slide",
+          "Player 2\tArrows, End / Pg Dn",
+          "Controllers\tfirst / second",
+          "F2, Return\tStart",
+          "F3, Back\tPause",
+        })
+      end },
     { label = "About Tetris", action = openAbout },
     { label = "About Tetrispack", action = function()
         message("About", {
@@ -304,6 +351,104 @@ do
   openAbout()
 end
 
+-- ---- two players ------------------------------------------------------------
+
+-- The match is over: who won and why, then back to waiting for F2.
+local function versusOver(result)
+  state = "over"
+  tp.sfx("game_over")
+  local b1, b2 = versus.players[1].board, versus.players[2].board
+  local title = result.winner and ("Player " .. result.winner .. " wins!") or "It's a draw!"
+  local lines = { title, "" }
+  if result.why == "topout" then
+    if result.winner then
+      lines[#lines + 1] = ("Player %d's blocks reached the top."):format(3 - result.winner)
+    else
+      lines[#lines + 1] = "Both reached the top at once."
+    end
+  else
+    lines[#lines + 1] = "Time's up."
+  end
+  lines[#lines + 1] = ("Player 1: %d   Player 2: %d"):format(b1.score, b2.score)
+  message("Two Players", lines)
+end
+
+-- One player's move (left / right also start repeating, until let go).
+local function versusMove(i, a)
+  local b = versus.players[i].board
+  if b:busy() then return end
+  if a == "left" then b:left()
+  elseif a == "right" then b:right()
+  elseif a == "rotate" then
+    if b:rotate(1) then tp.sfx("rotate") end
+  elseif a == "drop" then b:drop()
+  elseif a == "slide_left" then b:slide(-1)
+  elseif a == "slide_right" then b:slide(1)
+  end
+end
+
+local function versusKey(key, rep)
+  local a = input.action("versus", key)
+  if a == "menu" then openMenu(); return end
+  if a and rep then return end
+  if a == "new" then start(); return end
+  if a == "pause" then pause(state == "play"); return end
+  if a == "start" and (state == "idle" or state == "over") then start(); return end
+  if state ~= "play" then return end
+  local i, pa = input.player(key)
+  if not i then return end
+  -- The host's own repeats are ignored: two players can't share them.
+  if rep then return end
+  versusMove(i, pa)
+  if pa == "left" or pa == "right" then
+    held[i][pa] = { key = key, t = -REPEAT_DELAY }
+  end
+end
+
+function game.keyreleased(key)
+  for i = 1, 2 do
+    for a, h in pairs(held[i] or {}) do
+      if h.key == key then held[i][a] = nil end
+    end
+  end
+end
+
+local function versusUpdate(dt)
+  for i, p in ipairs(versus.players) do
+    local b = p.board
+    for a, h in pairs(held[i]) do
+      h.t = h.t + dt
+      while h.t >= REPEAT_RATE do
+        h.t = h.t - REPEAT_RATE
+        versusMove(i, a)
+      end
+    end
+    if b.clearing and not p.blink then
+      p.blink = { pass = BLINK_PASSES, t = 0 }
+      tp.sfx(#b.clearing >= 3 and "clear_big" or "clear")
+    end
+    if p.blink then
+      p.blink.t = p.blink.t + dt
+      while p.blink and p.blink.t >= BLINK_STEP do
+        p.blink.t = p.blink.t - BLINK_STEP
+        p.blink.pass = p.blink.pass - 1
+        if p.blink.pass <= 0 then
+          p.blink = nil
+          versus:cleared(i, b:collapse())
+        end
+      end
+    else
+      b:update(dt)
+    end
+    if b.placed > p.heard then
+      p.heard = b.placed
+      tp.sfx("place")
+    end
+  end
+  local result = versus:update(dt)
+  if result then versusOver(result) end
+end
+
 -- key: a key, controller or mouse name (ui/input.lua). Mouse clicks also
 -- pass the canvas position under the pointer (nil outside the canvas).
 function game.keypressed(key, rep, x, y)
@@ -324,6 +469,7 @@ function game.keypressed(key, rep, x, y)
     return
   end
 
+  if players == 2 then versusKey(key, rep); return end
   local a = input.action("game", key)
   if a == "menu" then openMenu(); return end
   if rep and (a == "new" or a == "pause" or a == "preview" or a == "drop" or a == "start") then return end
@@ -358,9 +504,12 @@ function game.update(dt)
   -- Music follows the level's background; it holds while the game is paused
   -- (not while the menu is open, so settings can be heard) and stops at
   -- game over.
-  jukebox.update(board.level, state ~= "over")
+  local level = board.level
+  if versus then level = math.max(versus.players[1].board.level, versus.players[2].board.level) end
+  jukebox.update(level, state ~= "over")
   jukebox.pause(state == "pause" and #popups == 0)
   if state ~= "play" or #popups > 0 then return end
+  if versus then versusUpdate(dt); return end
   if board.clearing and not blink then
     blink = { pass = BLINK_PASSES, t = 0 }
     -- A chime as the rows start to blink; a bigger one for three or more.
@@ -388,9 +537,11 @@ end
 
 local function color(name) return pieces.type[name] end
 
-local function drawWell()
-  local g = layout.grid
-  local wx, wy, ww, wh = layout.well()
+-- A well: board b in its frame at grid g (layout.grid, or a two-player
+-- side's), its rows blinking with bl.
+local function drawWell(b, bl, g)
+  local board, blink = b, bl
+  local wx, wy, ww, wh = layout.well_of(g)
   skin.frame(wx, wy, ww, wh, g.margin)
   tp.fill(wx, wy, ww, wh, 0, 0, 0)
   if state == "idle" then return end
@@ -416,6 +567,69 @@ local function drawWell()
   end
 end
 
+-- The next piece, centred in the box (x, y, w, h) at cw x ch cells.
+local function drawNext(name, x, y, w, h, cw, ch)
+  local cells = pieces.rotations[name][1]
+  local minx, maxx, miny, maxy = 9, -9, 9, -9
+  for _, c in ipairs(cells) do
+    minx, maxx = math.min(minx, c.x), math.max(maxx, c.x)
+    miny, maxy = math.min(miny, c.y), math.max(maxy, c.y)
+  end
+  local ox = x + math.floor((w - (maxx - minx + 1) * cw) / 2)
+  local oy = y + math.floor((h - (maxy - miny + 1) * ch) / 2)
+  tp.fill(ox, oy, (maxx - minx + 1) * cw, (maxy - miny + 1) * ch, 0, 0, 0)
+  for _, c in ipairs(cells) do
+    skin.block(color(name), ox + (c.x - minx) * cw, oy + (c.y - miny) * ch, cw, ch)
+  end
+end
+
+local function centred(x, w, y, s, r, g, b, scale)
+  scale = scale or 1
+  tp.text(x + math.floor((w - tp.text_width(s, scale, "system")) / 2), y, s, scale, r, g, b, "system")
+end
+
+-- Two players: both wells, the clock, and a panel each between them.
+local function drawVersus()
+  local L = layout.versus
+  for i, p in ipairs(versus.players) do drawWell(p.board, p.blink, L.grids[i]) end
+  local c = L.clock
+  skin.frame(c.x, c.y, c.w, c.h)
+  centred(c.x, c.w, c.y + 6, versusMode, 0, 0, 0)
+  local low = state == "play" and versus.time <= 30
+  centred(c.x, c.w, c.y + 22, versus:clock(), low and 255 or 0, 0, low and 0 or 128, 2)
+  for i, p in ipairs(versus.players) do
+    local pn, b = L.panels[i], p.board
+    skin.frame(pn.x, pn.y, pn.w, pn.h)
+    centred(pn.x, pn.w, pn.y + 8, "Player " .. i, 0, 0, 0)
+    local y = pn.y + 32
+    for _, f in ipairs({ { "Score:", b.score }, { "Level:", b.level }, { "Lines:", b.lines } }) do
+      tp.text(pn.x + 8, y, f[1], 1, 0, 0, 0, "system")
+      tp.text(pn.x + 14, y + 16, tostring(f[2]), 1, 0, 0, 255, "system")
+      y = y + 38
+    end
+    if versus:battle() then
+      -- Rows waiting to rise on this side, in red.
+      tp.text(pn.x + 8, y, "Incoming:", 1, 0, 0, 0, "system")
+      tp.text(pn.x + 14, y + 16, tostring(b.garbage), 1, b.garbage > 0 and 220 or 0, 0, b.garbage > 0 and 0 or 255, "system")
+    end
+    local n = L.next
+    local nx, ny = pn.x + math.floor((pn.w - n.w) / 2), pn.y + pn.h - n.h - 10
+    skin.sunken(nx, ny, n.w, n.h)
+    if preview and state ~= "idle" and not b.over then drawNext(b.next, nx, ny, n.w, n.h, n.cw, n.ch) end
+  end
+  if state == "pause" and #popups == 0 then
+    for _, g in ipairs(L.grids) do
+      local wx, wy, ww, wh = layout.well_of(g)
+      centred(wx, ww, wy + math.floor(wh / 2) - 5, "Paused", 255, 255, 255)
+    end
+  elseif state == "idle" and #popups == 0 then
+    for _, g in ipairs(L.grids) do
+      local wx, wy, ww, wh = layout.well_of(g)
+      centred(wx, ww, wy + math.floor(wh / 2) - 5, "Press F2", 255, 255, 255)
+    end
+  end
+end
+
 local function drawPanel()
   local p = layout.panel
   skin.frame(p.x, p.y, p.w, p.h)
@@ -426,25 +640,21 @@ local function drawPanel()
   local n = layout.next
   skin.sunken(n.x, n.y, n.w, n.h)
   if preview and state ~= "idle" and not board.over then
-    local cells = pieces.rotations[board.next][1]
-    local minx, maxx, miny, maxy = 9, -9, 9, -9
-    for _, c in ipairs(cells) do
-      minx, maxx = math.min(minx, c.x), math.max(maxx, c.x)
-      miny, maxy = math.min(miny, c.y), math.max(maxy, c.y)
-    end
-    local ox = n.x + math.floor((n.w - (maxx - minx + 1) * n.cw) / 2)
-    local oy = n.y + math.floor((n.h - (maxy - miny + 1) * n.ch) / 2)
-    tp.fill(ox, oy, (maxx - minx + 1) * n.cw, (maxy - miny + 1) * n.ch, 0, 0, 0)
-    for _, c in ipairs(cells) do
-      skin.block(color(board.next), ox + (c.x - minx) * n.cw, oy + (c.y - miny) * n.ch, n.cw, n.ch)
-    end
+    drawNext(board.next, n.x, n.y, n.w, n.h, n.cw, n.ch)
   end
 end
 
 function game.draw()
-  skin.background(board.level, W, H)
+  local level = board.level
+  if versus then level = math.max(versus.players[1].board.level, versus.players[2].board.level) end
+  skin.background(level, W, H)
+  if versus then
+    drawVersus()
+    for _, p in ipairs(popups) do p:draw() end
+    return
+  end
   drawPanel()
-  drawWell()
+  drawWell(board, blink, layout.grid)
   if state == "pause" and #popups == 0 then
     local wx, wy, ww, wh = layout.well()
     local s = "Paused"
@@ -460,4 +670,6 @@ function game.textinput(s)
 end
 
 -- For tests and screenshots: the current state.
-function game.inspect() return { state = state, board = board, blink = blink, popups = popups, highscores = highscores } end
+function game.inspect()
+  return { state = state, board = board, blink = blink, popups = popups, highscores = highscores, versus = versus }
+end
