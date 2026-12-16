@@ -20,6 +20,7 @@ extern "C" {
 
 #include <SDL.h>
 #include <algorithm>
+#include <vector>
 #include <cctype>
 #include <cstdio>
 #include <cstdlib>
@@ -170,6 +171,7 @@ int main(int argc, char** argv) {
 
     const bool headless = maxFrames >= 0;
     bool ok = true;
+    std::vector<SDL_JoystickID> pads;   // open controllers, in the order they came
     Uint64 last = SDL_GetPerformanceCounter();
     for (long frame = 0; ok && !eng.quit && (!headless || frame < maxFrames); ++frame) {
         SDL_Event ev;
@@ -179,6 +181,11 @@ int main(int argc, char** argv) {
                 lua_pushstring(L, input::keyName(ev.key.keysym.sym).c_str());
                 lua_pushboolean(L, ev.key.repeat != 0);
                 ok = callLua(L, "keypressed", 2) && ok;
+            } else if (ev.type == SDL_KEYUP) {
+                // game.keyreleased(key): two players hold keys at once, and
+                // the game repeats them itself (scripts/main.lua).
+                lua_pushstring(L, input::keyName(ev.key.keysym.sym).c_str());
+                ok = callLua(L, "keyreleased", 1) && ok;
             } else if (ev.type == SDL_TEXTINPUT) {
                 // game.textinput(s): what was typed, as UTF-8 (layouts and
                 // Shift already applied).
@@ -209,14 +216,23 @@ int main(int argc, char** argv) {
                     ok = callLua(L, "keypressed", 4) && ok;
                 }
             } else if (ev.type == SDL_CONTROLLERDEVICEADDED) {
-                SDL_GameControllerOpen(ev.cdevice.which);
-            } else if (ev.type == SDL_CONTROLLERBUTTONDOWN) {
-                // "pad start", "pad a", "pad dpup", ... (SDL's button names)
+                if (SDL_GameController* c = SDL_GameControllerOpen(ev.cdevice.which))
+                    pads.push_back(SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(c)));
+            } else if (ev.type == SDL_CONTROLLERDEVICEREMOVED) {
+                pads.erase(std::remove(pads.begin(), pads.end(), ev.cdevice.which), pads.end());
+            } else if (ev.type == SDL_CONTROLLERBUTTONDOWN || ev.type == SDL_CONTROLLERBUTTONUP) {
+                // "pad start", "pad a", "pad dpup", ... (SDL's button names);
+                // the second controller connected is "pad2 ...", player 2's.
                 const char* b = SDL_GameControllerGetStringForButton(
                     static_cast<SDL_GameControllerButton>(ev.cbutton.button));
-                lua_pushstring(L, (std::string("pad ") + (b ? b : "?")).c_str());
-                lua_pushboolean(L, 0);
-                ok = callLua(L, "keypressed", 2) && ok;
+                const bool second = pads.size() > 1 && pads[1] == ev.cbutton.which;
+                lua_pushstring(L, (std::string(second ? "pad2 " : "pad ") + (b ? b : "?")).c_str());
+                if (ev.type == SDL_CONTROLLERBUTTONDOWN) {
+                    lua_pushboolean(L, 0);
+                    ok = callLua(L, "keypressed", 2) && ok;
+                } else {
+                    ok = callLua(L, "keyreleased", 1) && ok;
+                }
             }
         }
         // Headless runs step a fixed 1/60 s so tests are deterministic.

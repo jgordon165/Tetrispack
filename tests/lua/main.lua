@@ -403,6 +403,120 @@ do
   check(off and not drew, "gradient: drawn only when the option is on")
 end
 
+-- Two players: the rules (game/versus.lua).
+do
+  local Versus = require("game.versus")
+  -- Garbage: rows with one hole rise at the next spawn; blocks pushed past
+  -- the top end the game.
+  local b = Board.new({ rng = seq(1) })
+  b.grid[19] = { [0] = "I" }
+  b.garbage = 2
+  b:drop()
+  local holes, full = 0, 0
+  for x = 0, 9 do
+    if b.grid[19][x] == "garbage" then full = full + 1 else holes = holes + 1 end
+  end
+  check(b.garbage == 0 and full == 9 and holes == 1, "garbage: a row with one hole at the bottom")
+  check(b.grid[17][0] == "I", "garbage: what was there rises by the rows sent")
+  local top = Board.new({ rng = seq(1) })
+  top.grid[1] = { [0] = "I" }
+  top:raise(2)
+  check(top.over, "garbage: blocks pushed past the top end the game")
+
+  -- Both players are dealt the same pieces.
+  local v = Versus.new({ mode = "Battle", minutes = 3, seed = 42 })
+  local p1, p2 = v.players[1].board, v.players[2].board
+  check(p1.piece.name == p2.piece.name and p1.next == p2.next, "versus: both are dealt the same pieces")
+
+  -- Battle: 2 / 3 / 4 rows send 1 / 2 / 4; a single sends nothing; rows
+  -- sent cancel your own waiting garbage first.
+  check(v:cleared(1, 1) == 0 and p2.garbage == 0, "battle: a single sends nothing")
+  check(v:cleared(1, 4) == 4 and p2.garbage == 4, "battle: a four-row clear sends 4")
+  check(v:cleared(2, 3) == 0 and p2.garbage == 2 and p1.garbage == 0, "battle: sent rows cancel incoming first")
+  check(v:cleared(2, 4) == 2 and p1.garbage == 2 and p2.garbage == 0, "battle: the rest goes across")
+  local race = Versus.new({ mode = "Score Race", seed = 1 })
+  check(race:cleared(1, 4) == 0 and race.players[2].board.garbage == 0, "score race: no garbage")
+
+  -- The clock: the higher score at time up wins; equal is a draw.
+  local t = Versus.new({ minutes = 3, seed = 7 })
+  check(t:clock() == "3:00", "versus: the clock starts at the time limit")
+  t.players[2].board.score = 500
+  check(t:update(179.5) == nil and t:clock() == "0:01", "versus: no result before time up")
+  local r = t:update(1)
+  check(r and r.why == "time" and r.winner == 2, "versus: time up, the higher score wins")
+  local d = Versus.new({ minutes = 5, seed = 7 })
+  local dr = d:update(300)
+  check(dr and dr.winner == nil and dr.why == "time", "versus: equal scores at time up draw")
+
+  -- Topping out loses at once, whatever the scores; both at once draw.
+  local k = Versus.new({ minutes = 10, seed = 3 })
+  k.players[2].board.score = 99999
+  k.players[2].board.over = true
+  local kr = k:update(1 / 60)
+  check(kr and kr.winner == 1 and kr.why == "topout", "versus: reaching the top loses at once")
+  local both = Versus.new({ seed = 3 })
+  both.players[1].board.over, both.players[2].board.over = true, true
+  check(both:update(0).winner == nil, "versus: both reaching the top at once draw")
+end
+
+-- Two players in the game: each player's keys move their own side, held
+-- Left / Right repeat until let go, and the match ends with a winner.
+do
+  local settings = require("game.settings")
+  settings.save({ players = 2, versus_mode = "Battle", versus_minutes = 5 })
+  local heard = {}
+  local sfx = tp.sfx
+  tp.sfx = function(name, ...) heard[name] = (heard[name] or 0) + 1; return sfx(name, ...) end
+  dofile((os.getenv("TETRISPACK_SCRIPTS") or "scripts") .. "/main.lua")
+  game.keypressed("return", false)                                   -- past the About box
+  game.keypressed("f2", false)
+  local s = game.inspect()
+  check(s.state == "play" and s.versus and s.versus:battle() and s.versus.time == 300, "two players: a 5-minute Battle starts")
+  local b1, b2 = s.versus.players[1].board, s.versus.players[2].board
+  local x1, x2 = b1.piece.x, b2.piece.x
+  game.keypressed("a", false)
+  game.keyreleased("a")
+  game.keypressed("right", false)
+  game.keyreleased("right")
+  check(b1.piece.x == x1 - 1 and b2.piece.x == x2 + 1, "two players: A moves player 1, Right moves player 2")
+  game.keypressed("pad2 dpleft", false)
+  game.keyreleased("pad2 dpleft")
+  check(b2.piece.x == x2 and b1.piece.x == x1 - 1, "two players: the second controller is player 2's")
+  -- Held: one move now, then repeats after the delay, until let go.
+  x1 = b1.piece.x
+  game.keypressed("d", false)
+  game.keypressed("d", true)                                          -- the keyboard's own repeat: ignored
+  check(b1.piece.x == x1 + 1, "two players: a press moves once")
+  for _ = 1, 15 do game.update(1 / 60) end
+  check(b1.piece.x > x1 + 1, "two players: a held key repeats")
+  game.keyreleased("d")
+  local stopped = b1.piece.x
+  for _ = 1, 15 do game.update(1 / 60) end
+  check(b1.piece.x == stopped, "two players: letting go stops the repeat")
+  -- A four-row clear sends four rows across.
+  for y = 16, 19 do b1.grid[y] = { [0] = "I", "I", "I", "I", "I", "I", "I", "I", "I" } end
+  b1.piece = { name = "I", rot = 2, x = 9, y = 1 }
+  local ok = b1:fits(b1.piece)
+  b1:drop()
+  for _ = 1, 60 do game.update(1 / 60) end
+  check(ok and b1.lines == 4 and b2.garbage + (b2.grid[19][0] == "garbage" and 4 or 0) >= 4,
+        "two players: four rows cleared send four of garbage")
+  -- Player 2 reaches the top: player 1 wins.
+  for y = 0, 3 do b2.grid[y] = { [0] = "I", "I", "I", "I", "I", "I", "I", "I", "I" } end
+  b2:drop()
+  for _ = 1, 5 do game.update(1 / 60) end
+  s = game.inspect()
+  local top = s.popups[#s.popups]
+  check(s.state == "over" and top and top.title == "Two Players", "two players: the match ends")
+  local said = false
+  for _, r in ipairs(top.rows) do if r.text == "Player 1 wins!" then said = true end end
+  check(said and (heard.game_over or 0) >= 1, "two players: player 1 wins when player 2 reaches the top")
+  game.keypressed("return", false)
+  game.draw()
+  tp.sfx = sfx
+  settings.save({ players = 1 })
+end
+
 -- With data: the executable's resources are listed, backgrounds load.
 if tp.has_data() then
   check(#tp.resources() > 0, "[data] resources listed")

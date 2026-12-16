@@ -325,21 +325,48 @@ const Button kButtons[] = {
 const int kButtonCount = sizeof(kButtons) / sizeof(kButtons[0]);
 const uint32_t kRepeatDelay = 250, kRepeatRate = 50;   // ms
 
-// Every connected pad's buttons together, the left stick as a D-pad.
-uint16_t padButtons() {
-    uint16_t b = 0;
-    for (uint32_t port = 0; port < 4; ++port) {
-        INPUT_STATE s;
-        std::memset(&s, 0, sizeof s);
-        if (XamInputGetState(port, 0, &s) != ERROR_SUCCESS) continue;
-        b |= s.gamepad.buttons;
-        const int16_t dead = 16000;
-        if (s.gamepad.thumb_lx < -dead) b |= INPUT_GAMEPAD_DPAD_LEFT;
-        if (s.gamepad.thumb_lx > dead) b |= INPUT_GAMEPAD_DPAD_RIGHT;
-        if (s.gamepad.thumb_ly > dead) b |= INPUT_GAMEPAD_DPAD_UP;
-        if (s.gamepad.thumb_ly < -dead) b |= INPUT_GAMEPAD_DPAD_DOWN;
-    }
+// One controller port's buttons, the left stick as a D-pad.
+uint16_t padButtons(uint32_t port) {
+    INPUT_STATE s;
+    std::memset(&s, 0, sizeof s);
+    if (XamInputGetState(port, 0, &s) != ERROR_SUCCESS) return 0;
+    uint16_t b = s.gamepad.buttons;
+    const int16_t dead = 16000;
+    if (s.gamepad.thumb_lx < -dead) b |= INPUT_GAMEPAD_DPAD_LEFT;
+    if (s.gamepad.thumb_lx > dead) b |= INPUT_GAMEPAD_DPAD_RIGHT;
+    if (s.gamepad.thumb_ly > dead) b |= INPUT_GAMEPAD_DPAD_UP;
+    if (s.gamepad.thumb_ly < -dead) b |= INPUT_GAMEPAD_DPAD_DOWN;
     return b;
+}
+
+// The game's two controllers: player 1 is port 1 (and 3, 4: any spare
+// pad plays as player 1), player 2 is port 2, named "pad2 ..." (the game
+// treats both alike outside two-player matches).
+struct Pad {
+    const char* prefix;
+    uint16_t held;
+    uint32_t since[16], lastRepeat[16];
+};
+
+// Sends one controller's presses, repeats (flagged) and releases.
+bool pollPad(x360::Game& game, Pad& pad, uint16_t b, uint32_t t) {
+    for (int i = 0; i < kButtonCount; ++i) {
+        const Button& k = kButtons[i];
+        const bool down = (b & k.mask) != 0, was = (pad.held & k.mask) != 0;
+        // kButtons' names are "pad ..."; the second controller's "pad2 ...".
+        const std::string name = std::string(pad.prefix) + (k.name + 4);
+        if (down && !was) {
+            pad.since[i] = pad.lastRepeat[i] = t;
+            if (!game.key(name)) return false;
+        } else if (down && k.repeats && t - pad.since[i] >= kRepeatDelay && t - pad.lastRepeat[i] >= kRepeatRate) {
+            pad.lastRepeat[i] = t;
+            if (!game.key(name, true)) return false;
+        } else if (!down && was) {
+            if (!game.keyReleased(name)) return false;
+        }
+    }
+    pad.held = b;
+    return true;
 }
 
 // Ends the title: the sound stopped and the screen black, then either
@@ -414,26 +441,13 @@ int main(int, char**) {
     x360::Game game(platform);
     if (!game.boot("data/", "scripts/")) showError(screen, game.canvas(), game.error());
 
-    uint16_t held = 0;
-    uint32_t since[kButtonCount] = { 0 }, lastRepeat[kButtonCount] = { 0 };
+    Pad pads[2] = { { "pad ", 0, { 0 }, { 0 } }, { "pad2 ", 0, { 0 }, { 0 } } };
     uint64_t last = timeBase();
     while (!game.quitRequested()) {
-        const uint16_t b = padButtons();
         const uint32_t t = platform.ticks();
-        for (int i = 0; i < kButtonCount; ++i) {
-            const Button& k = kButtons[i];
-            const bool down = (b & k.mask) != 0, was = (held & k.mask) != 0;
-            bool fire = false;
-            if (down && !was) {
-                fire = true;
-                since[i] = lastRepeat[i] = t;
-            } else if (down && k.repeats && t - since[i] >= kRepeatDelay && t - lastRepeat[i] >= kRepeatRate) {
-                fire = true;
-                lastRepeat[i] = t;
-            }
-            if (fire && !game.key(k.name)) showError(screen, game.canvas(), game.error());
-        }
-        held = b;
+        const uint16_t one = padButtons(0) | padButtons(2) | padButtons(3), two = padButtons(1);
+        if (!pollPad(game, pads[0], one, t) || !pollPad(game, pads[1], two, t))
+            showError(screen, game.canvas(), game.error());
         const uint64_t now = timeBase();
         double dt = double(now - last) / double(kTimeBase);
         last = now;

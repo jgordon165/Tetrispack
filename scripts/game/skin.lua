@@ -5,9 +5,10 @@ local skin = {}
 
 -- Colour table (0-10 per channel) for block colours 1-7, from the
 -- executable's palette setup; base = x19.2, light = x25.5, dark = x12.8.
+-- Colour 8, a darker gray, is the port's own: two-player garbage rows.
 local rgb10 = {
   { 10, 0, 0 }, { 0, 10, 0 }, { 0, 0, 10 }, { 0, 10, 10 },
-  { 10, 0, 10 }, { 10, 10, 0 }, { 6, 6, 6 },
+  { 10, 0, 10 }, { 10, 10, 0 }, { 6, 6, 6 }, { 3.5, 3.5, 3.5 },
 }
 skin.base, skin.light, skin.dark = {}, {}, {}
 local function scale(c, f) return { math.floor(c[1] * f), math.floor(c[2] * f), math.floor(c[3] * f) } end
